@@ -3,22 +3,51 @@ Draws a PNG map of city-maintained roads in Kannapolis, NC.
 
 In North Carolina, NCDOT maintains interstates, US routes, NC routes, and
 secondary state roads. Cities are responsible for local streets built within
-their incorporated limits. This script approximates that split using OSM
+their incorporated limits. This script fetches the city limits from NCDOT's
+Powell Bill boundary layer and approximates the maintenance split using OSM
 highway classification tags.
 
 Dependencies:
-    pip install osmnx matplotlib geopandas contextily
+    pip install -r requirements.txt
 """
 
 import math
+import requests
 import osmnx as ox
+import geopandas as gpd
 import matplotlib.pyplot as plt
 import matplotlib.lines as mlines
 import contextily as ctx
 import pandas as pd
+from shapely.geometry import shape
 
 PLACE = "Kannapolis, North Carolina, USA"
 OUTPUT = "kannapolis_city_roads.png"
+
+# Cities file this boundary with NCDOT under the Powell Bill Program to
+# define which streets qualify for state-shared maintenance funding, so it's
+# more current/complete than OSM's admin relation (which omits several
+# annexed parcels, e.g. the Club at Irish Creek pocket near Lake Kannapolis).
+BOUNDARY_URL = (
+    "https://gis11.services.ncdot.gov/arcgis/rest/services/"
+    "NCDOT_CityBdy_Poly/MapServer/0/query"
+)
+BOUNDARY_NAME = "KANNAPOLIS"
+
+
+def fetch_city_boundary(name):
+    """Fetch a city's Powell Bill boundary polygon from NCDOT's ArcGIS service."""
+    params = {
+        "where": f"MunicipalBoundaryNameUpperCase = '{name}'",
+        "outFields": "*",
+        "f": "geojson",
+    }
+    resp = requests.get(BOUNDARY_URL, params=params, timeout=30)
+    resp.raise_for_status()
+    features = resp.json()["features"]
+    if not features:
+        raise ValueError(f"No boundary found for {name!r}")
+    return shape(features[0]["geometry"])
 
 # NCDOT-maintained highway types in NC
 STATE_TYPES = {
@@ -102,8 +131,11 @@ def build_label_points(edges_wm, highway_filter):
 
 def main():
     """Fetch the Kannapolis road network, classify it, and render the map PNG."""
+    print(f"Fetching Powell Bill city boundary for {BOUNDARY_NAME} …")
+    boundary = fetch_city_boundary(BOUNDARY_NAME)
+
     print(f"Fetching road network for {PLACE} …")
-    G = ox.graph_from_place(PLACE, network_type="drive", retain_all=True, simplify=True)
+    G = ox.graph_from_polygon(boundary, network_type="drive", retain_all=True, simplify=True)
     nodes, edges = ox.graph_to_gdfs(G)
     print(f"  Total edges: {len(edges)}")
 
@@ -193,7 +225,8 @@ def main():
         color=TITLE_C, fontsize=20, fontweight="bold", pad=14,
     )
     ax.annotate(
-        "Basemap © CartoDB / OpenStreetMap contributors  |  Road data: OpenStreetMap",
+        "Basemap © CartoDB / OpenStreetMap contributors  |  Road data: OpenStreetMap  |  "
+        "City boundary: NCDOT Powell Bill Program",
         xy=(0.5, 0.005), xycoords="axes fraction",
         ha="center", fontsize=8, color="#8b949e",
     )
