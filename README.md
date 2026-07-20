@@ -21,7 +21,7 @@ within their incorporated limits. This script approximates that split using
 - contextily
 
 ```bash
-pip install osmnx matplotlib geopandas contextily
+pip install -r requirements.txt
 ```
 
 ## Usage
